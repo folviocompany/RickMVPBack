@@ -149,7 +149,7 @@ async def test_api_correction_approval_export_and_history(tmp_path, monkeypatch)
     doc_id = report["documents"][0]["id"]
     base = f"/api/extracta/lotes/{batch_id}"
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         blocked = await client.post(base + "/exportar")
         assert blocked.status_code == 409

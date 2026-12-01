@@ -1,3 +1,4 @@
+import math
 from io import BytesIO
 
 import pymupdf
@@ -11,7 +12,9 @@ class PdfNeedsOcrError(InvalidPdfError):
     pass
 
 
-def validate_pdf(content: bytes) -> None:
+def validate_pdf(
+    content: bytes, *, max_pages: int = 30, dpi: int = 300, max_pixels: int = 25_000_000
+) -> None:
     if not content.startswith(b"%PDF-"):
         raise InvalidPdfError("O arquivo enviado não possui assinatura de PDF")
 
@@ -19,6 +22,20 @@ def validate_pdf(content: bytes) -> None:
         with pymupdf.open(stream=BytesIO(content), filetype="pdf") as document:
             if document.page_count == 0:
                 raise InvalidPdfError("O PDF não possui páginas")
+            if document.needs_pass:
+                raise InvalidPdfError("PDF protegido por senha não é suportado")
+            if document.page_count > max_pages:
+                raise InvalidPdfError("PDF excede o limite configurado de páginas")
+            for page in document:
+                width, height = page.rect.width, page.rect.height
+                if (
+                    not math.isfinite(width)
+                    or not math.isfinite(height)
+                    or width <= 0
+                    or height <= 0
+                    or math.ceil(width * dpi / 72) * math.ceil(height * dpi / 72) > max_pixels
+                ):
+                    raise InvalidPdfError("Página excede o limite seguro de renderização")
     except InvalidPdfError:
         raise
     except Exception as exc:

@@ -253,9 +253,33 @@ def approve(report: dict, doc_id: str, payload: Approval) -> None:
 
 
 def with_review(report: dict) -> dict:
-    report = copy.deepcopy(report)
-    for doc in report["documents"]:
+    # Keep complete snapshots on the server; browsers need current data and audit, not caches.
+    view = {key: copy.deepcopy(value) for key, value in report.items() if key != "documents"}
+    view["documents"] = []
+    for stored in report["documents"]:
+        doc = {
+            key: copy.deepcopy(value)
+            for key, value in stored.items()
+            if key not in {"extraction_result", "recovery_cache", "attempt_history"}
+        }
+        if "attempt_history" in stored:
+            doc["attempt_history"] = [
+                {
+                    **{
+                        key: copy.deepcopy(value)
+                        for key, value in attempt.items()
+                        if key != "result"
+                    },
+                    "result": {
+                        key: value
+                        for key, value in (attempt.get("result") or {}).items()
+                        if key in {"status", "errors", "timings", "page_count"}
+                    },
+                }
+                for attempt in stored["attempt_history"]
+            ]
         if doc.get("result"):
             blockers, warnings = issues(doc["result"])
             doc["review_blockers"], doc["review_issues"] = blockers, warnings
-    return report
+        view["documents"].append(doc)
+    return view

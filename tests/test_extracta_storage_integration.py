@@ -29,6 +29,18 @@ def test_postgres_persists_reports_and_rolls_back_conflicting_review(tmp_path):
             await storage.recover_database(settings)
             loaded = await storage.read_batch(batch_id, settings)
             assert loaded == report
+            summaries = await storage.list_batches(settings, 100, 0)
+            summary = next(row for row in summaries if row["id"] == report["id"])
+            assert summary["documents"][0]["orders"] == 1
+            assert "result" not in summary["documents"][0]
+            matches = await storage.list_batches(settings, 100, 0, "SAMPLE.PDF", "needs_review")
+            assert any(row["id"] == str(batch_id) for row in matches)
+            assert summary["documents"][0]["order_numbers"] == ["001"]
+            matches = await storage.list_batches(settings, 100, 0, "0001", "needs_review")
+            assert any(row["id"] == str(batch_id) for row in matches)
+            matches = await storage.list_batches(settings, 100, 0, "SAMPLE.PDF", "failed")
+            assert not any(row["id"] == str(batch_id) for row in matches)
+            assert await storage.list_batches(settings, 100, 0, "%' OR 1=1 --") == []
             await storage.mutate_batch(
                 batch_id, settings, lambda current: approve(current, doc_id, approval())
             )

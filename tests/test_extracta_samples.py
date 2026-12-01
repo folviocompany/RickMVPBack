@@ -71,7 +71,7 @@ async def test_three_real_pdfs_through_batch_api(tmp_path, monkeypatch):
     files = [("arquivos", (path.name, path.read_bytes(), "application/pdf")) for path in paths]
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
+        base_url="http://localhost",
     ) as client:
         response = await client.post("/api/extracta/lotes", files=files)
         assert response.status_code == 202, response.text

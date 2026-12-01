@@ -8,6 +8,7 @@ from app.api.health import router as health_router
 from app.api.orders import router as orders_router
 from app.api.processing import router as processing_router
 from app.core.config import get_settings
+from app.core.security import LocalSecurityMiddleware
 from app.extracta.batches import recover_interrupted
 from app.extracta.storage import recover_database
 
@@ -27,7 +28,9 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Request-ID", "Retry-After"],
 )
+app.add_middleware(LocalSecurityMiddleware)
 app.include_router(health_router)
 app.include_router(processing_router)
 app.include_router(orders_router)

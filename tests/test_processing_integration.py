@@ -36,6 +36,13 @@ pytestmark = [
 
 
 async def _complete_pdf_flow_with_mocked_nvidia(monkeypatch):
+    from app.api import processing as api_processing
+    from app.core.config import get_settings
+    from app.services import processing as service_processing
+
+    settings = get_settings().model_copy(update={"extracta_allow_external_ai": True})
+    monkeypatch.setattr(api_processing, "get_settings", lambda: settings)
+    monkeypatch.setattr(service_processing, "get_settings", lambda: settings)
     ids = {name: uuid.uuid4() for name in ("industria", "razao", "cliente", "produto")}
     process_id = None
 

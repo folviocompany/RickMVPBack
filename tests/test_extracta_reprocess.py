@@ -39,7 +39,7 @@ async def test_reprocess_keeps_identity_history_and_spent_budget(tmp_path, monke
     monkeypatch.setattr(batches, "analyze_document", analyze)
     base = f"/api/extracta/lotes/{report['id']}"
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             base + f"/documentos/{doc['id']}/reprocessar", json={"revision": 2}

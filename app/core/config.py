@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     )
     upload_dir: Path = Path("data/uploads")
     max_upload_mb: int = Field(default=20, ge=1, le=100)
+    max_request_mb: int = Field(default=55, ge=1, le=250)
+    extracta_max_batch_mb: int = Field(default=50, ge=1, le=200)
+    extracta_max_queued_batches: int = Field(default=3, ge=1, le=10)
+    extracta_max_render_pixels: int = Field(default=25_000_000, ge=1_000_000, le=50_000_000)
     extracta_allow_external_ai: bool = False
     extracta_ocr_dpi: int = Field(default=300, ge=150, le=400)
     extracta_ocr_lang: str = "por+eng"

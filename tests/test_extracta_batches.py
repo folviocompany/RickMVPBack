@@ -8,6 +8,7 @@ from app.core.config import Settings
 from app.extracta import batches
 from app.extracta.models import DocumentResult
 from app.main import app
+from tests.pdf_factory import make_pdf
 
 
 @pytest.mark.asyncio
@@ -26,13 +27,13 @@ async def test_batch_isolates_invalid_files_and_saves_results(tmp_path, monkeypa
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
+        base_url="http://localhost",
     ) as client:
         response = await client.post(
             "/api/extracta/lotes",
             files=[
                 ("arquivos", ("invalid.pdf", b"invalid", "application/pdf")),
-                ("arquivos", ("valid.pdf", b"%PDF-sample", "application/pdf")),
+                ("arquivos", ("valid.pdf", make_pdf("Sample"), "application/pdf")),
             ],
         )
         assert response.status_code == 202

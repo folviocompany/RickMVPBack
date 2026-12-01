@@ -2,7 +2,7 @@ import asyncio
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import get_settings
 from app.extracta import storage
-from app.extracta.batches import batch_path, prepare_reprocess, run_batch
+from app.extracta.admission import reserve, run_reserved
+from app.extracta.batches import batch_path, prepare_reprocess
 from app.extracta.excel import generate_batch_excel
 from app.extracta.ocr import check_ocr
 from app.extracta.review import (
@@ -22,6 +23,7 @@ from app.extracta.review import (
     find_document,
     with_review,
 )
+from app.services.pdf import InvalidPdfError, validate_pdf
 
 router = APIRouter(prefix="/api/extracta", tags=["extracta"])
 
@@ -52,6 +54,7 @@ async def reprocess_document(
     path = batch_path(batch_id, settings) / f"{doc_id}.pdf"
     if not path.is_file():
         raise HTTPException(409, "PDF original ausente; não é possível reprocessar")
+    release = reserve(settings)
     try:
         report = await storage.mutate_batch(
             batch_id,
@@ -64,8 +67,12 @@ async def reprocess_document(
             ),
         )
     except FileNotFoundError as exc:
+        release()
         raise HTTPException(404, "Lote não encontrado") from exc
-    background_tasks.add_task(run_batch, batch_id, settings)
+    except BaseException:
+        release()
+        raise
+    background_tasks.add_task(run_reserved, batch_id, settings, release)
     return with_review(report)
 
 
@@ -75,6 +82,20 @@ async def create_batch(
     arquivos: Annotated[list[UploadFile], File()],
 ):
     settings = get_settings()
+    release = None
+    try:
+        release = reserve(settings)
+        return await _create_batch(background_tasks, arquivos, settings, release)
+    except BaseException:
+        if release is not None:
+            release()
+        raise
+    finally:
+        for upload in arquivos:
+            await upload.close()
+
+
+async def _create_batch(background_tasks, arquivos, settings, release):
     if len(arquivos) > settings.extracta_max_documents_per_batch:
         raise HTTPException(422, "Quantidade de documentos excede o limite do lote")
     readiness = await asyncio.to_thread(check_ocr, settings)
@@ -82,7 +103,6 @@ async def create_batch(
         raise HTTPException(503, readiness["message"])
     batch_id = uuid.uuid4()
     folder = batch_path(batch_id, settings)
-    folder.mkdir(parents=True, exist_ok=True)
     report = {
         "id": str(batch_id),
         "status": "pending",
@@ -90,21 +110,38 @@ async def create_batch(
         "documents": [],
     }
     limit = settings.max_upload_mb * 1024 * 1024
+    total = 0
+    payloads = []
     for upload in arquivos:
         doc_id = str(uuid.uuid4())
         filename = Path((upload.filename or "documento.pdf").replace("\\", "/")).name[:300]
         content = await upload.read(limit + 1)
-        await upload.close()
+        total += len(content)
+        if total > settings.extracta_max_batch_mb * 1024 * 1024:
+            raise HTTPException(413, "Lote excede o limite total de tamanho")
         doc = {"id": doc_id, "filename": filename, "status": "pending"}
         if len(content) > limit:
             doc.update(status="failed", error="Arquivo excede o limite de tamanho")
         elif not content.startswith(b"%PDF-"):
             doc.update(status="failed", error="Arquivo sem assinatura PDF")
         else:
-            await asyncio.to_thread((folder / f"{doc_id}.pdf").write_bytes, content)
+            try:
+                await asyncio.to_thread(
+                    validate_pdf,
+                    content,
+                    max_pages=settings.extracta_max_pages_per_document,
+                    dpi=settings.extracta_ocr_dpi,
+                    max_pixels=settings.extracta_max_render_pixels,
+                )
+                payloads.append((doc_id, content))
+            except InvalidPdfError as exc:
+                doc.update(status="failed", error=str(exc))
         report["documents"].append(doc)
+    folder.mkdir(parents=True, exist_ok=True)
+    for doc_id, content in payloads:
+        await asyncio.to_thread((folder / f"{doc_id}.pdf").write_bytes, content)
     await storage.write_batch(report, settings)
-    background_tasks.add_task(run_batch, batch_id, settings)
+    background_tasks.add_task(run_reserved, batch_id, settings, release)
     return report
 
 
@@ -128,26 +165,15 @@ async def get_batch(batch_id: uuid.UUID):
 
 @router.get("/lotes")
 async def history(
-    limit: Annotated[int, Query(ge=1, le=100)] = 30, offset: Annotated[int, Query(ge=0)] = 0
-):
-    reports = await storage.list_batches(get_settings(), limit, offset)
-    return [
-        {
-            "id": report["id"],
-            "created_at": report["created_at"],
-            "status": report["status"],
-            "documents": [
-                {
-                    "id": doc["id"],
-                    "filename": doc["filename"],
-                    "status": doc["status"],
-                    "orders": len(doc.get("result", {}).get("orders", [])),
-                }
-                for doc in report["documents"]
-            ],
-        }
-        for report in reports
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    q: Annotated[str, Query(max_length=120)] = "",
+    document_status: Literal[
+        "pending", "processing", "needs_review", "validated", "exported", "failed", "interrupted"
     ]
+    | None = None,
+):
+    return await storage.list_batches(get_settings(), limit, offset, q, document_status)
 
 
 @router.patch("/lotes/{batch_id}/documentos/{doc_id}")

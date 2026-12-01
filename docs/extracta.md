@@ -51,6 +51,8 @@ Este mecanismo usa um único processo servidor, com uma fila local em memória. 
 
 O limite padrão é de dez documentos por lote, vinte MB por arquivo e trinta páginas por documento. O OCR tem timeout de sessenta segundos por página. O servidor precisa de espaço para PDFs e relatórios. Não há autenticação nesta fase de uso local.
 
+Após a revisão de segurança, há também limite padrão de cinquenta MB por lote, cinquenta e cinco MB por requisição, três lotes admitidos e vinte e cinco milhões de pixels por página renderizada. A API aceita somente conexões locais e origens de navegador configuradas. Veja a [revisão de segurança](security-review.md) antes de planejar uso compartilhado.
+
 ## API
 
 1. `GET /api/extracta/ready` verifica o executável e os idiomas OCR.
@@ -65,6 +67,12 @@ O limite padrão é de dez documentos por lote, vinte MB por arquivo e trinta p�
 10. `POST /api/extracta/lotes/{id}/documentos/{documento}/reprocessar` solicita uma nova tentativa informando a revisão atual.
 
 ## Conferência e exportação
+
+No histórico, a busca aceita parte do nome de arquivo, número do pedido ou Pedido EDI, sem distinguir maiúsculas de minúsculas. O filtro de situação considera o estado do documento, como aguardando conferência, aprovado, exportado ou falhou. Texto e situação precisam corresponder ao mesmo documento. A filtragem acontece antes da paginação; os resultados continuam agrupados por lote e exibem seus números de pedido.
+
+Na API, use `q` para o texto e `document_status` para a situação. Por exemplo: `GET /api/extracta/lotes?q=51419&document_status=needs_review`. Os valores aceitos de situação são pending, processing, needs_review, validated, exported, failed e interrupted.
+
+Dentro de um lote, o seletor `Documento em conferência` permite mostrar um documento de cada vez ou todos os documentos. Essa seleção não muda o escopo do botão de exportação do lote inteiro. Rascunhos de edição são preservados ao alternar o seletor enquanto o lote permanece carregado. O link de página em cada mercadoria abre o PDF original com a referência correspondente; o navegador precisa ter um leitor PDF compatível com esse tipo de navegação.
 
 Abra um lote na tela `Histórico`. Use `Corrigir documento`, informe o responsável, ajuste os campos necessários e salve. Cada alteração mantém o valor anterior e o valor corrigido na auditoria. O resultado original da extração e suas evidências não são substituídos. O responsável é um nome informado, sem autenticação nesta versão local.
 

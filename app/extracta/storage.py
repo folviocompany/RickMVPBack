@@ -5,7 +5,7 @@ import copy
 import json
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.core.config import Settings
 from app.db.session import session_factory
@@ -41,28 +41,96 @@ async def write_batch(report: dict, settings: Settings) -> None:
         await session.commit()
 
 
-async def list_batches(settings: Settings, limit: int, offset: int) -> list[dict]:
+async def list_batches(
+    settings: Settings, limit: int, offset: int, query: str = "", document_status: str | None = None
+) -> list[dict]:
+    query = query.strip().lower()
     if settings.extracta_storage == "local":
         reports = []
         for path in settings.extracta_results_dir.glob("*/report.json"):
-            reports.append(json.loads(path.read_text(encoding="utf-8")))
-        return sorted(reports, key=lambda report: report["created_at"], reverse=True)[
+            report = json.loads(path.read_text(encoding="utf-8"))
+            if (
+                not query
+                and document_status is None
+                or any(
+                    (document_status is None or doc["status"] == document_status)
+                    and (
+                        not query
+                        or query in doc["filename"].lower()
+                        or any(
+                            query in str(order.get(field) or "").lower()
+                            for order in (doc.get("result") or {}).get("orders", [])
+                            for field in ("order_number", "edi_order_number")
+                        )
+                    )
+                    for doc in report["documents"]
+                )
+            ):
+                reports.append(report)
+        page = sorted(reports, key=lambda report: report["created_at"], reverse=True)[
             offset : offset + limit
         ]
+        return [
+            {
+                "id": report["id"],
+                "created_at": report["created_at"],
+                "status": report["status"],
+                "documents": [
+                    {
+                        "id": doc["id"],
+                        "filename": doc["filename"],
+                        "status": doc["status"],
+                        "orders": len((doc.get("result") or {}).get("orders", [])),
+                        "order_numbers": [
+                            order["order_number"]
+                            for order in (doc.get("result") or {}).get("orders", [])
+                            if order.get("order_number")
+                        ],
+                    }
+                    for doc in report["documents"]
+                ],
+            }
+            for report in page
+        ]
     async with session_factory() as session:
+        # Only metadata crosses the DB connection. Evidence, snapshots and audit can be large.
         rows = (
             (
                 await session.execute(
-                    select(ExtractaLote)
-                    .order_by(ExtractaLote.criado_em.desc(), ExtractaLote.id.desc())
-                    .limit(limit)
-                    .offset(offset)
+                    text("""
+            SELECT id, report->>'created_at' AS created_at, report->>'status' AS status,
+                COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                    'id', d->>'id', 'filename', d->>'filename', 'status', d->>'status',
+                    'order_numbers', jsonb_path_query_array(d, '$.result.orders[*].order_number'),
+                    'orders', CASE WHEN jsonb_typeof(d->'result'->'orders') = 'array'
+                        THEN jsonb_array_length(d->'result'->'orders') ELSE 0 END
+                )) FROM jsonb_array_elements(report->'documents') d), '[]'::jsonb) AS documents
+            FROM extracta_lote
+            WHERE (:query = '' AND CAST(:document_status AS text) IS NULL) OR EXISTS (
+                SELECT 1 FROM jsonb_array_elements(report->'documents') d
+                WHERE (CAST(:document_status AS text) IS NULL OR d->>'status' = :document_status)
+                AND (:query = '' OR strpos(lower(d->>'filename'), :query) > 0 OR EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(CASE
+                        WHEN jsonb_typeof(d->'result'->'orders') = 'array'
+                        THEN d->'result'->'orders' ELSE '[]'::jsonb END) o
+                    WHERE strpos(lower(COALESCE(o->>'order_number', '')), :query) > 0
+                       OR strpos(lower(COALESCE(o->>'edi_order_number', '')), :query) > 0
+                ))
+            )
+            ORDER BY criado_em DESC, id DESC LIMIT :limit OFFSET :offset
+        """),
+                    {
+                        "limit": limit,
+                        "offset": offset,
+                        "query": query,
+                        "document_status": document_status,
+                    },
                 )
             )
-            .scalars()
+            .mappings()
             .all()
         )
-        return [copy.deepcopy(row.report) for row in rows]
+        return [{**dict(row), "id": str(row["id"])} for row in rows]
 
 
 async def mutate_batch(batch_id: uuid.UUID, settings: Settings, mutation) -> dict:

@@ -68,19 +68,21 @@ async def load_orders(
         order_id: [] for order_id in order_ids
     }
     for item, product in item_rows:
-        items_by_order[item.pedido_id].append(ItemPedidoResponse(
-            id=item.id,
-            codigo_original=item.codigo_original,
-            codigo_industria=product.codigo if product else None,
-            ean=product.ean if product else item.ean_extraido,
-            descricao_produto=product.descricao if product else item.descricao,
-            quantidade=item.quantidade,
-            embalagem_cx=item.embalagem_cx,
-            valor_unitario=item.valor_unitario,
-            valor_total=item.valor_total,
-            observacao=item.observacao,
-            mapeado=item.mapeado,
-        ))
+        items_by_order[item.pedido_id].append(
+            ItemPedidoResponse(
+                id=item.id,
+                codigo_original=item.codigo_original,
+                codigo_industria=product.codigo if product else None,
+                ean=product.ean if product else item.ean_extraido,
+                descricao_produto=product.descricao if product else item.descricao,
+                quantidade=item.quantidade,
+                embalagem_cx=item.embalagem_cx,
+                valor_unitario=item.valor_unitario,
+                valor_total=item.valor_total,
+                observacao=item.observacao,
+                mapeado=item.mapeado,
+            )
+        )
 
     result = []
     for order_id in order_ids:
@@ -89,25 +91,27 @@ async def load_orders(
             continue
         order, client, process = row
         items = items_by_order[order_id]
-        result.append(PedidoResponse(
-            id=order.id,
-            processamento_id=order.processamento_id,
-            nome_cliente=client.nome_fantasia if client else None,
-            cnpj_cliente=client.cnpj if client else order.cnpj_extraido,
-            numero_pdf=order.numero_pdf,
-            status=order.status,
-            arquivo_nome=process.arquivo_nome,
-            prazo_pagamento=order.prazo_pagamento,
-            data_emissao=order.data_emissao,
-            previsao_entrega=order.previsao_entrega,
-            data_limite_entrega=order.data_limite_entrega,
-            condicao_frete=order.condicao_frete,
-            criado_em=order.criado_em,
-            itens=items,
-            total_itens=len(items),
-            itens_sem_mapeamento=sum(not item.mapeado for item in items),
-            total_valor=sum((_item_total(item) for item in items), start=Decimal("0")),
-        ))
+        result.append(
+            PedidoResponse(
+                id=order.id,
+                processamento_id=order.processamento_id,
+                nome_cliente=client.nome_fantasia if client else None,
+                cnpj_cliente=client.cnpj if client else order.cnpj_extraido,
+                numero_pdf=order.numero_pdf,
+                status=order.status,
+                arquivo_nome=process.arquivo_nome,
+                prazo_pagamento=order.prazo_pagamento,
+                data_emissao=order.data_emissao,
+                previsao_entrega=order.previsao_entrega,
+                data_limite_entrega=order.data_limite_entrega,
+                condicao_frete=order.condicao_frete,
+                criado_em=order.criado_em,
+                itens=items,
+                total_itens=len(items),
+                itens_sem_mapeamento=sum(not item.mapeado for item in items),
+                total_valor=sum((_item_total(item) for item in items), start=Decimal("0")),
+            )
+        )
     return result
 
 
@@ -122,10 +126,16 @@ async def list_orders(
     if status is not None:
         query = query.where(Pedido.status == status)
     ids = (
-        await session.execute(
-            query.order_by(Pedido.criado_em.desc(), Pedido.id.desc()).limit(limit).offset(offset)
+        (
+            await session.execute(
+                query.order_by(Pedido.criado_em.desc(), Pedido.id.desc())
+                .limit(limit)
+                .offset(offset)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return await load_orders(list(ids), session)
 
 
@@ -175,13 +185,17 @@ async def update_order(
     if payload.itens is not None:
         item_ids = [item.id for item in payload.itens]
         entities = (
-            await session.execute(
-                select(ItemPedido).where(
-                    ItemPedido.pedido_id == order_id,
-                    ItemPedido.id.in_(item_ids),
+            (
+                await session.execute(
+                    select(ItemPedido).where(
+                        ItemPedido.pedido_id == order_id,
+                        ItemPedido.id.in_(item_ids),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         by_id = {item.id: item for item in entities}
         if len(by_id) != len(set(item_ids)):
             raise HTTPException(status_code=422, detail="Um ou mais itens não pertencem ao pedido")
@@ -210,10 +224,10 @@ async def update_order(
                 if source in {"codigo_original", "ean", "descricao_produto", "observacao"}:
                     value = _clean_text(value)
                 setattr(item, target, value)
-            if (
-                {"quantidade", "valor_unitario"} & item_values.keys()
-                and "valor_total" not in item_values
-            ):
+            if {
+                "quantidade",
+                "valor_unitario",
+            } & item_values.keys() and "valor_total" not in item_values:
                 item.valor_total = (
                     item.valor_unitario * item.quantidade
                     if item.valor_unitario is not None
@@ -240,7 +254,7 @@ async def approve_order(
     return await load_order(order_id, session)
 
 
-@router.get("/{order_id}/exportar")
+@router.post("/{order_id}/exportar")
 async def export_order(
     order_id: uuid.UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -259,4 +273,19 @@ async def export_order(
         BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )
+
+
+@router.get("/{order_id}/exportar")
+async def download_order(
+    order_id: uuid.UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> StreamingResponse:
+    """Compatibility download without changing state through a GET request."""
+    order = await load_order(order_id, session)
+    number = quote(f"pedido_{order.numero_pdf or 'sem_numero'}.xlsx")
+    return StreamingResponse(
+        BytesIO(generate_order_excel(order)),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{number}"},
     )

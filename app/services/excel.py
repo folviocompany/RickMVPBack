@@ -66,6 +66,11 @@ def generate_order_excel(order: PedidoResponse) -> bytes:
     for column in ("F", "G"):
         for cell in sheet[column][1:]:
             cell.number_format = "#,##0.00"
+    for row in sheet:
+        for cell in row:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+                cell.number_format = "@"
     for cells in sheet.columns:
         width = min(max(len(str(cell.value or "")) for cell in cells) + 2, 60)
         sheet.column_dimensions[cells[0].column_letter].width = width

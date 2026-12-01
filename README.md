@@ -1,5 +1,7 @@
 # Extracta
 
+A execução desta versão é restrita ao computador local, em localhost. As proteções e os requisitos pendentes para uso corporativo estão descritos na [revisão de segurança](docs/security-review.md). Instale novamente as dependências após atualizar o código para receber a versão corrigida do Pillow.
+
 O novo fluxo documental local está disponível na tela `Processar lote`, em `http://localhost:5173/extracta`. Ele usa LangGraph para inspecionar páginas, escolher texto ou OCR local, reconhecer o perfil Atacadão, extrair mercadorias e reconciliar valores. A documentação desta primeira entrega está em [Extracta](docs/extracta.md).
 
 Os endpoints existentes e o fluxo anterior continuam disponíveis. O novo contrato possui histórico próprio no PostgreSQL, edição com auditoria, aprovação humana e exportação Excel conferida. Os PDFs originais continuam locais em `data/extracta`.
@@ -115,7 +117,7 @@ Cada processamento mantém sua própria identificação. Dessa forma, pedidos or
 7. `GET /api/pedidos/{id}` retorna um pedido completo.
 8. `PATCH /api/pedidos/{id}` salva as correções realizadas.
 9. `POST /api/pedidos/{id}/aprovar` aprova o pedido conferido.
-10. `GET /api/pedidos/{id}/exportar` gera a planilha Excel.
+10. `POST /api/pedidos/{id}/exportar` gera a planilha Excel e registra a exportação. O GET compatível apenas baixa a planilha.
 
 ## Testes e qualidade
 

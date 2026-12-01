@@ -1,3 +1,4 @@
+import math
 import os
 import shutil
 import threading
@@ -11,6 +12,7 @@ from PIL import Image
 
 from app.core.config import Settings
 from app.extracta.models import Line, Word
+from app.services.pdf import InvalidPdfError
 
 _ocr_lock = threading.Lock()
 
@@ -67,6 +69,11 @@ def check_ocr(settings: Settings) -> dict:
 
 
 def read_page(page: pymupdf.Page, number: int, settings: Settings, psm: int) -> list[Line]:
+    pixels = math.ceil(page.rect.width * settings.extracta_ocr_dpi / 72) * math.ceil(
+        page.rect.height * settings.extracta_ocr_dpi / 72
+    )
+    if pixels > settings.extracta_max_render_pixels:
+        raise InvalidPdfError("Página excede o limite seguro de renderização")
     pix = page.get_pixmap(dpi=settings.extracta_ocr_dpi, colorspace=pymupdf.csGRAY, alpha=False)
     image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
     # pytesseract's executable setting is global; keep configuration and execution atomic.

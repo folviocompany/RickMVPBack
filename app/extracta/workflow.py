@@ -25,7 +25,8 @@ class State(TypedDict):
 def build_graph(settings: Settings, budget: CallBudget | None = None):
     def inspect(state: State):
         started = time.perf_counter()
-        validate_pdf(state["content"])
+        validate_pdf(state["content"], max_pages=settings.extracta_max_pages_per_document,
+                     dpi=settings.extracta_ocr_dpi, max_pixels=settings.extracta_max_render_pixels)
         result = state["result"]
         with pymupdf.open(stream=state["content"], filetype="pdf") as doc:
             if doc.needs_pass:

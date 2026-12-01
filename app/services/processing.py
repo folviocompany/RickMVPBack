@@ -34,6 +34,8 @@ async def _update_process(
 async def process_pdf(process_id: uuid.UUID) -> None:
     settings = get_settings()
     try:
+        if not settings.extracta_allow_external_ai:
+            raise RuntimeError("IA externa desabilitada")
         async with session_factory() as session:
             process = await session.get(Processamento, process_id)
             if process is None:
@@ -141,11 +143,11 @@ async def process_pdf(process_id: uuid.UUID) -> None:
                 process.progresso = 100
                 process.mensagem = f"{len(extraction.pedidos)} pedido(s) processado(s)"
             await session.commit()
-    except Exception as exc:
+    except Exception:
         await _update_process(
             process_id,
             StatusProcessamento.ERRO,
             100,
             "Falha no processamento",
-            error=str(exc)[:1000],
+            error="Não foi possível concluir o processamento. Verifique a configuração e o PDF",
         )

@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from pathlib import Path
 from typing import Annotated
@@ -24,21 +25,31 @@ async def create_process(
 ) -> Processamento:
     settings = get_settings()
     limit = settings.max_upload_mb * 1024 * 1024
-    content = await arquivo.read(limit + 1)
+    try:
+        content = await arquivo.read(limit + 1)
+    finally:
+        await arquivo.close()
     if len(content) > limit:
         raise HTTPException(status_code=413, detail=f"PDF excede {settings.max_upload_mb} MB")
 
     try:
-        validate_pdf(content)
+        await asyncio.to_thread(
+            validate_pdf,
+            content,
+            max_pages=settings.extracta_max_pages_per_document,
+            dpi=settings.extracta_ocr_dpi,
+            max_pixels=settings.extracta_max_render_pixels,
+        )
     except InvalidPdfError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not settings.extracta_allow_external_ai:
+        raise HTTPException(403, "IA externa desabilitada. Use Processar lote para leitura local")
 
     process_id = uuid.uuid4()
     upload_dir = settings.upload_dir.resolve()
     upload_dir.mkdir(parents=True, exist_ok=True)
     file_path = upload_dir / f"{process_id}.pdf"
-    await arquivo.close()
-    file_path.write_bytes(content)
+    await asyncio.to_thread(file_path.write_bytes, content)
 
     process = Processamento(
         id=process_id,

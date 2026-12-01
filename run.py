@@ -6,7 +6,7 @@ import uvicorn
 
 
 async def serve() -> None:
-    config = uvicorn.Config("app.main:app", host="0.0.0.0", port=8080)
+    config = uvicorn.Config("app.main:app", host="127.0.0.1", port=8080, proxy_headers=False)
     await uvicorn.Server(config).serve()
 
 
