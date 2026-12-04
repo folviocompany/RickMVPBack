@@ -66,11 +66,13 @@ Após a revisão de segurança, há também limite padrão de cinquenta MB por l
 9. `POST /api/extracta/lotes/{id}/exportar` exporta o lote inteiro após a aprovação de todos os documentos.
 10. `POST /api/extracta/lotes/{id}/documentos/{documento}/reprocessar` solicita uma nova tentativa informando a revisão atual.
 
+O CSV simplificado está disponível em `POST /api/extracta/lotes/{id}/exportar/csv` para o lote e em `POST /api/extracta/lotes/{id}/documentos/{documento}/exportar/csv` para um documento. Ele contém somente as colunas Código e Quantidade e usa codificação UTF 8 com marcador de compatibilidade para planilhas.
+
 ## Conferência e exportação
 
-No histórico, a busca aceita parte do nome de arquivo, número do pedido ou Pedido EDI, sem distinguir maiúsculas de minúsculas. O filtro de situação considera o estado do documento, como aguardando conferência, aprovado, exportado ou falhou. Texto e situação precisam corresponder ao mesmo documento. A filtragem acontece antes da paginação; os resultados continuam agrupados por lote e exibem seus números de pedido.
+No histórico, cada registro representa um PDF processado. A busca aceita parte do nome de arquivo, número do pedido ou Pedido EDI, sem distinguir maiúsculas de minúsculas. Os filtros de situação e período são aplicados antes da paginação. A tela mostra a referência resumida do lote, mas o botão de abertura leva diretamente ao documento escolhido.
 
-Na API, use `q` para o texto e `document_status` para a situação. Por exemplo: `GET /api/extracta/lotes?q=51419&document_status=needs_review`. Os valores aceitos de situação são pending, processing, needs_review, validated, exported, failed e interrupted.
+Na API, a listagem por documento usa `GET /api/extracta/documentos`. Use `q` para o texto, `document_status` para a situação e `created_from` e `created_to` para o período. Por exemplo: `GET /api/extracta/documentos?q=51419&document_status=needs_review`. Os valores aceitos de situação são pending, processing, needs_review, validated, exported, failed e interrupted. A listagem anterior por lote permanece disponível para compatibilidade interna.
 
 Dentro de um lote, o seletor `Documento em conferência` permite mostrar um documento de cada vez ou todos os documentos. Essa seleção não muda o escopo do botão de exportação do lote inteiro. Rascunhos de edição são preservados ao alternar o seletor enquanto o lote permanece carregado. O link de página em cada mercadoria abre o PDF original com a referência correspondente; o navegador precisa ter um leitor PDF compatível com esse tipo de navegação.
 

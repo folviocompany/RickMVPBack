@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.extracta import storage
 from app.extracta.admission import reserve, run_reserved
 from app.extracta.batches import batch_path, prepare_reprocess
+from app.extracta.csv_export import generate_items_csv
 from app.extracta.excel import generate_batch_excel
 from app.extracta.ocr import check_ocr
 from app.extracta.review import (
@@ -176,6 +177,25 @@ async def history(
     return await storage.list_batches(get_settings(), limit, offset, q, document_status)
 
 
+@router.get("/documentos")
+async def document_history(
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    q: Annotated[str, Query(max_length=120)] = "",
+    document_status: Literal[
+        "pending", "processing", "needs_review", "validated", "exported", "failed", "interrupted"
+    ]
+    | None = None,
+    created_from: date | None = None,
+    created_to: date | None = None,
+):
+    if created_from and created_to and created_from > created_to:
+        raise HTTPException(422, "A data inicial não pode ser posterior à data final")
+    return await storage.list_documents(
+        get_settings(), limit, offset, q, document_status, created_from, created_to
+    )
+
+
 @router.patch("/lotes/{batch_id}/documentos/{doc_id}")
 async def correct_document(batch_id: uuid.UUID, doc_id: uuid.UUID, payload: DocumentCorrection):
     try:
@@ -202,7 +222,11 @@ async def approve_document(batch_id: uuid.UUID, doc_id: uuid.UUID, payload: Appr
         raise HTTPException(404, "Lote não encontrado") from exc
 
 
-async def export_selected(batch_id: uuid.UUID, doc_id: uuid.UUID | None = None):
+async def export_selected(
+    batch_id: uuid.UUID,
+    doc_id: uuid.UUID | None = None,
+    export_format: Literal["xlsx", "csv"] = "xlsx",
+):
     content = None
 
     def export(report):
@@ -216,18 +240,33 @@ async def export_selected(batch_id: uuid.UUID, doc_id: uuid.UUID | None = None):
         ):
             raise HTTPException(409, "Todos os documentos selecionados precisam ser aprovados")
         for doc in documents:
-            audit(doc, "exported", doc["approval"]["reviewer"], "Exportação final conferida")
+            audit(
+                doc,
+                "exported",
+                doc["approval"]["reviewer"],
+                f"Exportação final conferida em {export_format.upper()}",
+            )
             doc["status"] = "exported"
-        content = generate_batch_excel(report, documents)
+        content = (
+            generate_items_csv(documents)
+            if export_format == "csv"
+            else generate_batch_excel(report, documents)
+        )
 
     try:
         await storage.mutate_batch(batch_id, get_settings(), export)
     except FileNotFoundError as exc:
         raise HTTPException(404, "Lote não encontrado") from exc
+    media_type = (
+        "text/csv; charset=utf-8"
+        if export_format == "csv"
+        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    filename = f"extracta_{doc_id or batch_id}.{export_format}"
     return Response(
         content,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="extracta_{batch_id}.xlsx"'},
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
@@ -236,9 +275,19 @@ async def export_batch(batch_id: uuid.UUID):
     return await export_selected(batch_id)
 
 
+@router.post("/lotes/{batch_id}/exportar/csv")
+async def export_batch_csv(batch_id: uuid.UUID):
+    return await export_selected(batch_id, export_format="csv")
+
+
 @router.post("/lotes/{batch_id}/documentos/{doc_id}/exportar")
 async def export_document(batch_id: uuid.UUID, doc_id: uuid.UUID):
     return await export_selected(batch_id, doc_id)
+
+
+@router.post("/lotes/{batch_id}/documentos/{doc_id}/exportar/csv")
+async def export_document_csv(batch_id: uuid.UUID, doc_id: uuid.UUID):
+    return await export_selected(batch_id, doc_id, export_format="csv")
 
 
 @router.get("/lotes/{batch_id}/documentos/{doc_id}/arquivo")

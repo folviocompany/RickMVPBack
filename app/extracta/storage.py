@@ -4,6 +4,8 @@ import asyncio
 import copy
 import json
 import uuid
+from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import select, text
 
@@ -131,6 +133,133 @@ async def list_batches(
             .all()
         )
         return [{**dict(row), "id": str(row["id"])} for row in rows]
+
+
+def _document_summary(report: dict, document: dict) -> dict:
+    orders = (document.get("result") or {}).get("orders", [])
+    declared_totals = [
+        Decimal(str(order["order_total"]))
+        for order in orders
+        if order.get("order_total") is not None
+    ]
+    return {
+        "id": document["id"],
+        "batch_id": report["id"],
+        "created_at": report["created_at"],
+        "filename": document["filename"],
+        "status": document["status"],
+        "order_numbers": [order["order_number"] for order in orders if order.get("order_number")],
+        "edi_order_numbers": [
+            order["edi_order_number"] for order in orders if order.get("edi_order_number")
+        ],
+        "orders": len(orders),
+        "items": sum(len(order.get("items", [])) for order in orders),
+        "total_value": str(sum(declared_totals)) if declared_totals else None,
+    }
+
+
+async def list_documents(
+    settings: Settings,
+    limit: int,
+    offset: int,
+    query: str = "",
+    document_status: str | None = None,
+    created_from: date | None = None,
+    created_to: date | None = None,
+) -> list[dict]:
+    query = query.strip().lower()
+    if settings.extracta_storage == "local":
+        documents = []
+        for path in settings.extracta_results_dir.glob("*/report.json"):
+            report = json.loads(path.read_text(encoding="utf-8"))
+            created_date = datetime.fromisoformat(
+                report["created_at"].replace("Z", "+00:00")
+            ).date()
+            if (created_from and created_date < created_from) or (
+                created_to and created_date > created_to
+            ):
+                continue
+            for document in report["documents"]:
+                orders = (document.get("result") or {}).get("orders", [])
+                matches_query = (
+                    not query
+                    or query in document["filename"].lower()
+                    or any(
+                        query in str(order.get(field) or "").lower()
+                        for order in orders
+                        for field in ("order_number", "edi_order_number")
+                    )
+                )
+                if matches_query and (
+                    document_status is None or document["status"] == document_status
+                ):
+                    documents.append(_document_summary(report, document))
+        return sorted(documents, key=lambda document: document["created_at"], reverse=True)[
+            offset : offset + limit
+        ]
+
+    async with session_factory() as session:
+        rows = (
+            (
+                await session.execute(
+                    text("""
+            SELECT l.id AS batch_id, l.report->>'created_at' AS created_at,
+                d->>'id' AS id, d->>'filename' AS filename, d->>'status' AS status,
+                jsonb_path_query_array(d, '$.result.orders[*].order_number') AS order_numbers,
+                jsonb_path_query_array(d, '$.result.orders[*].edi_order_number')
+                    AS edi_order_numbers,
+                CASE WHEN jsonb_typeof(d->'result'->'orders') = 'array'
+                    THEN jsonb_array_length(d->'result'->'orders') ELSE 0 END AS orders,
+                COALESCE((SELECT count(*) FROM jsonb_array_elements(CASE
+                    WHEN jsonb_typeof(d->'result'->'orders') = 'array'
+                    THEN d->'result'->'orders' ELSE '[]'::jsonb END) o
+                    CROSS JOIN LATERAL jsonb_array_elements(CASE
+                        WHEN jsonb_typeof(o->'items') = 'array' THEN o->'items'
+                        ELSE '[]'::jsonb END) i), 0) AS items,
+                (SELECT sum((o->>'order_total')::numeric)
+                    FROM jsonb_array_elements(CASE
+                        WHEN jsonb_typeof(d->'result'->'orders') = 'array'
+                        THEN d->'result'->'orders' ELSE '[]'::jsonb END) o
+                    WHERE o->>'order_total' ~ '^[0-9]+([.][0-9]+)?$') AS total_value
+            FROM extracta_lote l
+            CROSS JOIN LATERAL jsonb_array_elements(l.report->'documents')
+                WITH ORDINALITY AS docs(d, position)
+            WHERE (CAST(:document_status AS text) IS NULL OR d->>'status' = :document_status)
+              AND (:query = '' OR strpos(lower(d->>'filename'), :query) > 0 OR EXISTS (
+                SELECT 1 FROM jsonb_array_elements(CASE
+                    WHEN jsonb_typeof(d->'result'->'orders') = 'array'
+                    THEN d->'result'->'orders' ELSE '[]'::jsonb END) o
+                WHERE strpos(lower(COALESCE(o->>'order_number', '')), :query) > 0
+                   OR strpos(lower(COALESCE(o->>'edi_order_number', '')), :query) > 0
+              ))
+              AND (CAST(:created_from AS date) IS NULL
+                   OR CAST(l.report->>'created_at' AS timestamptz)::date >= :created_from)
+              AND (CAST(:created_to AS date) IS NULL
+                   OR CAST(l.report->>'created_at' AS timestamptz)::date <= :created_to)
+            ORDER BY l.criado_em DESC, position ASC
+            LIMIT :limit OFFSET :offset
+        """),
+                    {
+                        "limit": limit,
+                        "offset": offset,
+                        "query": query,
+                        "document_status": document_status,
+                        "created_from": created_from,
+                        "created_to": created_to,
+                    },
+                )
+            )
+            .mappings()
+            .all()
+        )
+        return [
+            {
+                **dict(row),
+                "batch_id": str(row["batch_id"]),
+                "total_value": str(row["total_value"]) if row["total_value"] is not None else None,
+            }
+            for row in rows
+        ]
 
 
 async def mutate_batch(batch_id: uuid.UUID, settings: Settings, mutation) -> dict:

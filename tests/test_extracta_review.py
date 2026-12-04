@@ -1,6 +1,7 @@
 import copy
+import csv
 import uuid
-from io import BytesIO
+from io import BytesIO, StringIO
 
 import httpx
 import pytest
@@ -10,6 +11,7 @@ from openpyxl import load_workbook
 from app.api import extracta
 from app.core.config import Settings
 from app.extracta import storage
+from app.extracta.csv_export import generate_items_csv
 from app.extracta.models import DocumentItem, DocumentOrder, DocumentResult, Evidence
 from app.extracta.review import (
     Approval,
@@ -77,6 +79,14 @@ def approval(revision=0):
         acknowledge_issues=True,
         note="Valores e ausências conferidos com o documento original",
     )
+
+
+def test_csv_has_only_code_and_quantity_and_neutralizes_formulas():
+    report = sample_report()
+    item = report["documents"][0]["result"]["orders"][0]["items"][0]
+    item["product_code_raw"] = "=DANGEROUS()"
+    rows = list(csv.reader(StringIO(generate_items_csv(report["documents"]).decode("utf-8-sig"))))
+    assert rows == [["Código", "Quantidade"], ["'=DANGEROUS()", "2"]]
 
 
 def test_approval_requires_explicit_acknowledgement_and_note():
@@ -186,3 +196,30 @@ async def test_api_correction_approval_export_and_history(tmp_path, monkeypatch)
         )
         assert edit.status_code == 200, edit.text
         assert (await client.post(base + "/exportar")).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_api_exports_approved_items_as_csv_by_batch_and_document(tmp_path, monkeypatch):
+    settings = Settings(extracta_results_dir=tmp_path, extracta_storage="local")
+    monkeypatch.setattr(extracta, "get_settings", lambda: settings)
+    report = sample_report()
+    await storage.write_batch(report, settings)
+    batch_id = report["id"]
+    doc_id = report["documents"][0]["id"]
+    base = f"/api/extracta/lotes/{batch_id}"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+    ) as client:
+        reviewed = await client.post(
+            base + f"/documentos/{doc_id}/aprovar", json=approval().model_dump(mode="json")
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        batch_csv = await client.post(base + "/exportar/csv")
+        document_csv = await client.post(base + f"/documentos/{doc_id}/exportar/csv")
+
+    for response, identifier in ((batch_csv, batch_id), (document_csv, doc_id)):
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("text/csv")
+        assert f'extracta_{identifier}.csv' in response.headers["content-disposition"]
+        rows = list(csv.reader(StringIO(response.content.decode("utf-8-sig"))))
+        assert rows == [["Código", "Quantidade"], ["00001234/123", "2"]]

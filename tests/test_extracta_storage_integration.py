@@ -41,6 +41,15 @@ def test_postgres_persists_reports_and_rolls_back_conflicting_review(tmp_path):
             matches = await storage.list_batches(settings, 100, 0, "SAMPLE.PDF", "failed")
             assert not any(row["id"] == str(batch_id) for row in matches)
             assert await storage.list_batches(settings, 100, 0, "%' OR 1=1 --") == []
+            documents = await storage.list_documents(
+                settings, 100, 0, "SAMPLE.PDF", "needs_review"
+            )
+            document = next(row for row in documents if row["batch_id"] == str(batch_id))
+            assert document["id"] == doc_id
+            assert document["order_numbers"] == ["001"]
+            assert document["edi_order_numbers"] == ["0001"]
+            assert document["items"] == 1
+            assert document["total_value"] == "11.50"
             await storage.mutate_batch(
                 batch_id, settings, lambda current: approve(current, doc_id, approval())
             )
